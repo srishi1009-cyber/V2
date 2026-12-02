@@ -1,0 +1,1126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#050811">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>VISIONMATE AI — Real-Time Spatial & Social Vision Assistant</title>
+
+<!-- TensorFlow.js & COCO-SSD for Object Detection -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<!-- Face-API.js (Vladmandic fork) for Facial Expression & Reaction Detection -->
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/dist/face-api.js"></script>
+<!-- Tesseract.js for Signboard & Text OCR -->
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+
+<style>
+:root {
+  --accent: #00f2fe;
+  --accent-2: #4facfe;
+  --rgb: 0, 242, 254;
+  --bg: #050811;
+  --card: #0f172a;
+  --glass: rgba(15, 23, 42, 0.78);
+  --text: #f8fafc;
+  --mut: #94a3b8;
+  --line: rgba(255, 255, 255, 0.12);
+  --danger: #ef4444;
+  --warn: #f59e0b;
+  --safe: #10b981;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  touch-action: manipulation;
+}
+
+/* CAMERA & CANVAS LAYERS */
+#camera-container {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+}
+
+#viewfinder {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 1;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* SPATIAL LANE GUIDES (LEFT / CENTER / RIGHT) */
+.spatial-lanes {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 33% 34% 33%;
+  pointer-events: none;
+}
+.lane {
+  border-right: 1px dashed rgba(255, 255, 255, 0.08);
+  transition: background 0.2s ease;
+}
+.lane:last-child { border-right: none; }
+.lane.blocked { background: rgba(239, 68, 68, 0.18); }
+.lane.recommended { background: rgba(16, 185, 129, 0.14); }
+
+/* TOP HEADER BAR */
+header {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+  background: linear-gradient(to bottom, rgba(5, 8, 17, 0.92), transparent);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 900;
+  font-size: 18px;
+  letter-spacing: 0.6px;
+}
+.brand span {
+  color: var(--accent);
+  text-shadow: 0 0 14px rgba(var(--rgb), 0.7);
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill-badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.2);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: var(--safe);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+.pill-badge.audio-on {
+  background: rgba(var(--rgb), 0.2);
+  border-color: rgba(var(--rgb), 0.5);
+  color: var(--accent);
+}
+
+.icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+}
+
+/* LIVE SPATIAL HUD CARD */
+#hud-card {
+  position: absolute;
+  top: calc(64px + env(safe-area-inset-top));
+  left: 16px;
+  right: 16px;
+  z-index: 10;
+  padding: 16px 18px;
+  border-radius: 22px;
+  background: var(--glass);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.55);
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+#hud-card.danger {
+  border-color: var(--danger);
+  background: rgba(239, 68, 68, 0.22);
+}
+#hud-card.warn {
+  border-color: var(--warn);
+  background: rgba(245, 158, 11, 0.18);
+}
+
+.hud-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+.hud-label {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.9px;
+  color: var(--accent);
+}
+.hud-direction-arrow {
+  font-size: 13px;
+  font-weight: 900;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.hud-main-text {
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1.35;
+  color: #fff;
+}
+.hud-sub-text {
+  font-size: 13px;
+  color: var(--mut);
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* BOTTOM NAVIGATION DOCK */
+.dock {
+  position: absolute;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  left: 16px;
+  right: 16px;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  padding: 10px;
+  border-radius: 24px;
+  background: var(--glass);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.65);
+}
+
+.dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 10px 4px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid transparent;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, background 0.2s ease;
+}
+.dock-btn:active { transform: scale(0.94); }
+.dock-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #050811;
+  font-weight: 900;
+}
+.dock-btn.sos {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+.dock-icon { font-size: 20px; }
+
+/* WELCOME / START OVERLAY (UNLOCKS AIRPODS AUDIO & CAMERA) */
+#start-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: radial-gradient(circle at top, #0f172a, #050811 75%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 28px;
+  text-align: center;
+}
+#start-screen.hidden {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+
+.orb-logo {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  display: grid;
+  place-items: center;
+  font-size: 42px;
+  box-shadow: 0 0 40px rgba(var(--rgb), 0.55);
+  margin-bottom: 24px;
+}
+.start-title {
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  margin: 0 0 10px;
+}
+.start-desc {
+  font-size: 15px;
+  color: var(--mut);
+  max-width: 340px;
+  line-height: 1.55;
+  margin: 0 0 28px;
+}
+.primary-cta {
+  width: 100%;
+  max-width: 300px;
+  padding: 18px;
+  border-radius: 999px;
+  border: 0;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #050811;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  box-shadow: 0 10px 30px rgba(var(--rgb), 0.45);
+  cursor: pointer;
+}
+.primary-cta:active { transform: scale(0.96); }
+
+/* INDEXEDDB HISTORY & SETTINGS MODAL */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(10px);
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+.modal.open { display: flex; }
+
+.modal-sheet {
+  width: 100%;
+  max-width: 500px;
+  max-height: 85vh;
+  background: #0f172a;
+  border: 1px solid var(--line);
+  border-radius: 26px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+}
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.modal-head h2 { margin: 0; font-size: 19px; }
+
+.setting-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.setting-row input[type="range"] { width: 130px; accent-color: var(--accent); }
+.setting-row input[type="text"] {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 10px;
+  color: #fff;
+  width: 160px;
+}
+
+.log-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+}
+.log-item {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.log-time {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.btn-small {
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+</style>
+</head>
+<body>
+
+<!-- START OVERLAY (Required by iOS/Android to unlock AirPods TTS & Camera) -->
+<div id="start-screen">
+  <div class="orb-logo">👁️</div>
+  <h1 class="start-title">VISIONMATE AI</h1>
+  <p class="start-desc">
+    Real-time spatial navigation, obstacle alerts, and human reaction guidance built for AirPods &amp; headphones.
+  </p>
+  <button type="button" class="primary-cta" id="btnStart">TAP TO ACTIVATE</button>
+</div>
+
+<!-- MAIN CAMERA & HUD -->
+<div id="camera-container">
+  <video id="viewfinder" autoplay playsinline muted></video>
+  <canvas id="overlay"></canvas>
+
+  <!-- 3-Zone Spatial Navigation Lanes -->
+  <div class="spatial-lanes">
+    <div class="lane" id="lane-left"></div>
+    <div class="lane" id="lane-center"></div>
+    <div class="lane" id="lane-right"></div>
+  </div>
+
+  <header>
+    <div class="brand"><span>✦</span> VISIONMATE</div>
+    <div class="header-actions">
+      <div class="pill-badge audio-on" id="audioBadge">🎧 AIRPODS READY</div>
+      <button type="button" class="icon-btn" id="btnHistory" title="IndexedDB Memory Logs">🗂️</button>
+      <button type="button" class="icon-btn" id="btnSettings" title="Settings">⚙️</button>
+    </div>
+  </header>
+
+  <!-- LIVE SECOND-BY-SECOND GUIDANCE BANNER -->
+  <div id="hud-card">
+    <div class="hud-top-row">
+      <span class="hud-label" id="hudModeLabel">● LIVE SPATIAL GUIDANCE</span>
+      <span class="hud-direction-arrow" id="hudDirection">PATH CLEAR</span>
+    </div>
+    <div class="hud-main-text" id="hudMain">Waiting to start camera...</div>
+    <div class="hud-sub-text" id="hudSub">Facial reactions &amp; obstacle tracking active</div>
+  </div>
+
+  <!-- BOTTOM 4-BUTTON DOCK -->
+  <div class="dock">
+    <button type="button" class="dock-btn active" id="modeWalk">
+      <span class="dock-icon">🧭</span>
+      <span>Navigate</span>
+    </button>
+    <button type="button" class="dock-btn" id="modeSocial">
+      <span class="dock-icon">😊</span>
+      <span>Reactions</span>
+    </button>
+    <button type="button" class="dock-btn" id="modeRead">
+      <span class="dock-icon">🔤</span>
+      <span>Read Text</span>
+    </button>
+    <button type="button" class="dock-btn sos" id="btnSos">
+      <span class="dock-icon">🆘</span>
+      <span>SOS Alert</span>
+    </button>
+  </div>
+</div>
+
+<!-- INDEXEDDB LOGS MODAL -->
+<div class="modal" id="historyModal">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <h2>🗂️ IndexedDB Memory Logs</h2>
+      <div style="display:flex;gap:6px">
+        <button type="button" class="btn-small" id="btnClearLogs">Clear</button>
+        <button type="button" class="btn-small" id="btnCloseHistory">✕</button>
+      </div>
+    </div>
+    <div style="font-size:12px;color:var(--mut)">All detected obstacles, people, reactions, and OCR scans are stored locally in IndexedDB.</div>
+    <div class="log-list" id="logList"></div>
+  </div>
+</div>
+
+<!-- SETTINGS MODAL -->
+<div class="modal" id="settingsModal">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <h2>⚙️ Assistant Settings</h2>
+      <button type="button" class="btn-small" id="btnCloseSettings">Done</button>
+    </div>
+    <div class="setting-row">
+      <label>Voice Speed (AirPods TTS)</label>
+      <input type="range" id="setRate" min="0.8" max="1.5" step="0.05" value="1.1">
+    </div>
+    <div class="setting-row">
+      <label>Announcement Interval (sec)</label>
+      <input type="range" id="setInterval" min="1" max="5" step="0.5" value="1.5">
+    </div>
+    <div class="setting-row">
+      <label>Detect Facial Reactions</label>
+      <input type="checkbox" id="setReactions" checked>
+    </div>
+    <div class="setting-row">
+      <label>Emergency Contact Phone</label>
+      <input type="text" id="setEmergencyPhone" placeholder="+91 9876543210">
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================================
+   1. INDEXEDDB STORAGE ENGINE (Saves Logs, Detections & User Settings Offline)
+   ============================================================================ */
+const DB_NAME = "VisionMateDB_v1";
+const DB_VERSION = 1;
+let db = null;
+
+function initIndexedDB() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const database = e.target.result;
+      if (!database.objectStoreNames.contains("sight_logs")) {
+        const store = database.createObjectStore("sight_logs", { keyPath: "id", autoIncrement: true });
+        store.createIndex("timestamp", "timestamp", { unique: false });
+      }
+      if (!database.objectStoreNames.contains("preferences")) {
+        database.createObjectStore("preferences", { keyPath: "key" });
+      }
+    };
+    req.onsuccess = () => {
+      db = req.result;
+      resolve(db);
+    };
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function saveLogToDB(category, message, details = {}) {
+  if (!db) return;
+  try {
+    const tx = db.transaction("sight_logs", "readwrite");
+    const store = tx.objectStore("sight_logs");
+    store.add({
+      timestamp: Date.now(),
+      timeStr: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+      category,
+      message,
+      details
+    });
+    // Keep only the latest 150 logs so storage stays fast
+    const countReq = store.count();
+    countReq.onsuccess = () => {
+      if (countReq.result > 150) {
+        store.openCursor().onsuccess = (ev) => {
+          const cursor = ev.target.result;
+          if (cursor) cursor.delete();
+        };
+      }
+    };
+  } catch (_) {}
+}
+
+function getAllLogsFromDB() {
+  return new Promise((resolve) => {
+    if (!db) return resolve([]);
+    const tx = db.transaction("sight_logs", "readonly");
+    const req = tx.objectStore("sight_logs").getAll();
+    req.onsuccess = () => resolve((req.result || []).reverse());
+    req.onerror = () => resolve([]);
+  });
+}
+
+function clearLogsInDB() {
+  return new Promise((resolve) => {
+    if (!db) return resolve();
+    const tx = db.transaction("sight_logs", "readwrite");
+    tx.objectStore("sight_logs").clear().onsuccess = resolve;
+  });
+}
+
+function savePrefToDB(key, value) {
+  if (!db) return;
+  const tx = db.transaction("preferences", "readwrite");
+  tx.objectStore("preferences").put({ key, value });
+}
+
+function loadPrefsFromDB() {
+  return new Promise((resolve) => {
+    if (!db) return resolve({});
+    const tx = db.transaction("preferences", "readonly");
+    const req = tx.objectStore("preferences").getAll();
+    req.onsuccess = () => {
+      const map = {};
+      (req.result || []).forEach(item => { map[item.key] = item.value; });
+      resolve(map);
+    };
+    req.onerror = () => resolve({});
+  });
+}
+
+/* ============================================================================
+   2. AIRPODS / HEADPHONE AUDIO & SPATIAL VOICE SYNTHESIS ENGINE
+   ============================================================================ */
+const $ = id => document.getElementById(id);
+let prefs = {
+  rate: 1.1,
+  intervalSec: 1.5,
+  detectReactions: true,
+  emergencyPhone: ""
+};
+
+let lastSpoken = "";
+let lastSpokenAt = 0;
+
+function speakGuidance(text, urgent = false) {
+  if (!("speechSynthesis" in window) || !text) return;
+  const now = Date.now();
+  const minGap = urgent ? 1100 : prefs.intervalSec * 1000;
+
+  if (!urgent && text === lastSpoken && now - lastSpokenAt < 3500) return;
+  if (!urgent && now - lastSpokenAt < minGap) return;
+
+  if (urgent) {
+    window.speechSynthesis.cancel();
+    if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+  }
+
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.lang = "en-US";
+  utter.rate = Number(prefs.rate) || 1.1;
+  utter.pitch = 1.02;
+  utter.volume = 1.0;
+
+  // Prefer natural clear voices when connected to AirPods
+  const voices = window.speechSynthesis.getVoices();
+  const preferred = voices.find(v => /samantha|google us english|daniel|aria|zira/i.test(v.name));
+  if (preferred) utter.voice = preferred;
+
+  lastSpoken = text;
+  lastSpokenAt = now;
+  window.speechSynthesis.speak(utter);
+}
+
+// Monitor AirPods / Bluetooth Audio Output Connections
+async function checkAudioOutput() {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    const audioOuts = devices.filter(d => d.kind === "audiooutput");
+    const hasHeadset = audioOuts.some(d => /airpods|headphone|bluetooth|earbud|headset/i.test(d.label));
+    $("audioBadge").textContent = hasHeadset ? "🎧 AIRPODS CONNECTED" : "🔊 SPEAKER / AUDIO ON";
+  } catch (_) {}
+}
+if (navigator.mediaDevices) {
+  navigator.mediaDevices.addEventListener("devicechange", () => {
+    checkAudioOutput();
+    speakGuidance("Audio output changed.", true);
+  });
+}
+
+/* ============================================================================
+   3. COMPUTER VISION: OBJECT TRACKING, APPROACH SPEED & FACIAL REACTIONS
+   ============================================================================ */
+const video = $("viewfinder");
+const canvas = $("overlay");
+const ctx = canvas.getContext("2d");
+
+let cocoModel = null;
+let faceApiReady = false;
+let ocrWorker = null;
+let isScanning = false;
+let activeMode = "walk"; // 'walk' | 'social' | 'read'
+
+// Track previous object sizes to detect if a person/vehicle is approaching
+const prevAreaMap = new Map();
+let lastReactionCheck = 0;
+let cachedReactionText = "";
+
+// Real-world height (meters) for step-distance estimation
+const REAL_HEIGHTS = {
+  person: 1.7,
+  car: 1.5,
+  motorcycle: 1.2,
+  bus: 3.1,
+  truck: 3.0,
+  bicycle: 1.1,
+  chair: 0.9,
+  couch: 0.85,
+  "dining table": 0.75,
+  dog: 0.55,
+  cat: 0.3,
+  door: 2.0
+};
+
+async function initCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: { ideal: "environment" },
+      width: { ideal: 1280 },
+      height: { ideal: 720 }
+    }
+  });
+  video.srcObject = stream;
+  return new Promise((resolve) => {
+    video.onloadedmetadata = () => {
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      resolve();
+    };
+  });
+}
+
+async function loadAIModels() {
+  $("hudMain").textContent = "Loading Object & Spatial AI...";
+  cocoModel = await cocoSsd.load({ base: "lite_mobilenet_v2" });
+
+  // Load lightweight Face-API models for facial expressions / reactions
+  try {
+    const MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.13/model/";
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceExpressionNet.loadFromUri(MODEL_URL)
+    ]);
+    faceApiReady = true;
+  } catch (_) {
+    console.warn("Facial expression weights skipped (offline or restricted network).");
+  }
+
+  // Initialize Tesseract OCR in background
+  try {
+    ocrWorker = await Tesseract.createWorker("eng");
+  } catch (_) {}
+}
+
+function estimateSteps(cls, bboxH, frameH) {
+  const realH = REAL_HEIGHTS[cls] || 1.0;
+  const focalPx = frameH * 0.85;
+  const meters = (realH * focalPx) / Math.max(bboxH, 1);
+  const steps = Math.max(1, Math.round(meters / 0.75));
+  return { meters: Number(meters.toFixed(1)), steps };
+}
+
+function getZone(bbox, frameW) {
+  const centerX = bbox[0] + bbox[2] / 2;
+  const ratio = centerX / frameW;
+  if (ratio < 0.35) return "left";
+  if (ratio > 0.65) return "right";
+  return "center";
+}
+
+function updateLaneHighlights(blockedZones, suggestedMove) {
+  ["left", "center", "right"].forEach(z => {
+    const el = $("lane-" + z);
+    el.classList.remove("blocked", "recommended");
+    if (blockedZones.has(z)) el.classList.add("blocked");
+  });
+  if (suggestedMove === "Move Left") $("lane-left").classList.add("recommended");
+  if (suggestedMove === "Move Right") $("lane-right").classList.add("recommended");
+}
+
+async function detectPersonReaction() {
+  if (!faceApiReady || !prefs.detectReactions) return "";
+  const now = Date.now();
+  if (now - lastReactionCheck < 1400) return cachedReactionText;
+  lastReactionCheck = now;
+
+  try {
+    const detection = await faceapi
+      .detectSingleFace(video, new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.45 }))
+      .withFaceExpressions();
+
+    if (!detection || !detection.expressions) {
+      cachedReactionText = "";
+      return "";
+    }
+
+    const sorted = Object.entries(detection.expressions).sort((a, b) => b[1] - a[1]);
+    const [topEmotion, confidence] = sorted[0];
+    if (confidence < 0.5) {
+      cachedReactionText = "";
+      return "";
+    }
+
+    const reactionLabels = {
+      happy: "smiling and looks happy",
+      sad: "looking sad",
+      angry: "looking upset or angry",
+      surprised: "looking surprised",
+      fearful: "looking worried",
+      disgusted: "looking uncomfortable",
+      neutral: "has a calm, neutral expression"
+    };
+
+    cachedReactionText = reactionLabels[topEmotion] || "";
+    return cachedReactionText;
+  } catch (_) {
+    return "";
+  }
+}
+
+/* ============================================================================
+   4. SECOND-BY-SECOND REAL-TIME PROCESSING LOOP
+   ============================================================================ */
+let lastLogSave = 0;
+
+async function scanFrameLoop() {
+  if (!isScanning || !cocoModel) return;
+
+  if (activeMode === "walk" || activeMode === "social") {
+    try {
+      const predictions = await cocoModel.detect(video, 12, 0.5);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const blockedZones = new Set();
+      const detectedObjects = [];
+      let personDetected = false;
+
+      predictions.forEach(pred => {
+        const [x, y, w, h] = pred.bbox;
+        const cls = pred.class;
+        const zone = getZone(pred.bbox, canvas.width);
+        const dist = estimateSteps(cls, h, canvas.height);
+        const areaRatio = (w * h) / (canvas.width * canvas.height);
+
+        // Check if object is moving closer compared to previous frame
+        const prevRatio = prevAreaMap.get(cls + "_" + zone) || areaRatio;
+        const isApproaching = (areaRatio - prevRatio) > 0.018 && areaRatio > 0.05;
+        prevAreaMap.set(cls + "_" + zone, areaRatio);
+
+        if (dist.steps <= 5) blockedZones.add(zone);
+        if (cls === "person") personDetected = true;
+
+        detectedObjects.push({
+          cls,
+          zone,
+          steps: dist.steps,
+          meters: dist.meters,
+          areaRatio,
+          isApproaching
+        });
+
+        // Draw crisp HUD bounding box
+        const isDanger = dist.steps <= 2 || isApproaching;
+        ctx.strokeStyle = isDanger ? "#ef4444" : "#00f2fe";
+        ctx.lineWidth = 3;
+        ctx.strokeRect(x, y, w, h);
+
+        ctx.fillStyle = ctx.strokeStyle;
+        ctx.font = "bold 14px system-ui";
+        const tag = `${cls.toUpperCase()} • ${dist.steps} step${dist.steps > 1 ? "s" : ""} (${zone})`;
+        ctx.fillText(tag, x + 4, y > 22 ? y - 6 : y + 18);
+      });
+
+      // Check facial expression if a person is visible
+      let reactionPhrase = "";
+      if (personDetected) {
+        reactionPhrase = await detectPersonReaction();
+      } else {
+        cachedReactionText = "";
+      }
+
+      // Sort by closest object first
+      detectedObjects.sort((a, b) => a.steps - b.steps);
+
+      // Compute directional steering guidance
+      let steerCommand = "PATH CLEAR";
+      if (blockedZones.has("center")) {
+        if (!blockedZones.has("right")) steerCommand = "Move Right";
+        else if (!blockedZones.has("left")) steerCommand = "Move Left";
+        else steerCommand = "Stop! Path Blocked";
+      }
+
+      updateLaneHighlights(blockedZones, steerCommand);
+
+      // Build clear spoken instruction
+      const hudCard = $("hud-card");
+      hudCard.classList.remove("danger", "warn");
+
+      let spokenText = "";
+      let subText = "";
+      let isUrgent = false;
+
+      if (activeMode === "social") {
+        if (personDetected) {
+          const p = detectedObjects.find(o => o.cls === "person");
+          spokenText = reactionPhrase
+            ? `Person on your ${p.zone}, ${p.steps} steps away, ${reactionPhrase}.`
+            : `Person on your ${p.zone}, ${p.steps} steps away.`;
+          subText = reactionPhrase ? `Reaction: ${reactionPhrase}` : "Scanning facial expression...";
+        } else {
+          spokenText = "No person in front of you.";
+          subText = "Point camera toward a person to detect reactions";
+        }
+      } else if (detectedObjects.length === 0) {
+        spokenText = "Path is clear ahead.";
+        subText = "No obstacles within range";
+      } else {
+        const primary = detectedObjects[0];
+        const approachingNote = primary.isApproaching ? " coming toward you" : "";
+        const personNote = (primary.cls === "person" && reactionPhrase) ? `, ${reactionPhrase}` : "";
+
+        if (primary.zone === "center" && primary.steps <= 4) {
+          isUrgent = true;
+          hudCard.classList.add(primary.steps <= 2 ? "danger" : "warn");
+          spokenText = `${primary.cls}${approachingNote} ${primary.steps} steps ahead${personNote}. ${steerCommand}.`;
+        } else {
+          if (primary.steps <= 2) {
+            isUrgent = true;
+            hudCard.classList.add("warn");
+          }
+          spokenText = `${primary.cls}${approachingNote} on your ${primary.zone}, ${primary.steps} steps away${personNote}.`;
+        }
+
+        const others = detectedObjects.slice(1, 3).map(o => `${o.cls} (${o.zone})`).join(", ");
+        subText = others ? `Also nearby: ${others}` : (reactionPhrase ? `Reaction: ${reactionPhrase}` : `Distance: ~${primary.meters}m`);
+      }
+
+      $("hudDirection").textContent = steerCommand;
+      $("hudMain").textContent = spokenText;
+      $("hudSub").textContent = subText;
+
+      speakGuidance(spokenText, isUrgent);
+
+      // Save meaningful detections to IndexedDB every 3.5 seconds
+      if (detectedObjects.length > 0 && Date.now() - lastLogSave > 3500) {
+        lastLogSave = Date.now();
+        saveLogToDB(isUrgent ? "ALERT" : "GUIDANCE", spokenText, {
+          objects: detectedObjects.map(o => o.cls),
+          reaction: reactionPhrase || null
+        });
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  if (isScanning) {
+    setTimeout(() => requestAnimationFrame(scanFrameLoop), 220);
+  }
+}
+
+/* ============================================================================
+   5. OCR TEXT READER MODE
+   ============================================================================ */
+async function runOcrScan() {
+  if (!ocrWorker) {
+    $("hudMain").textContent = "Text reader still initializing...";
+    speakGuidance("Text reader is still loading.", true);
+    return;
+  }
+  $("hudDirection").textContent = "READING TEXT";
+  $("hudMain").textContent = "Scanning signboard or document...";
+  speakGuidance("Scanning text in front of you.", true);
+
+  try {
+    const temp = document.createElement("canvas");
+    temp.width = video.videoWidth;
+    temp.height = video.videoHeight;
+    const tctx = temp.getContext("2d");
+    tctx.filter = "grayscale(1) contrast(1.4)";
+    tctx.drawImage(video, 0, 0, temp.width, temp.height);
+
+    const { data: { text } } = await ocrWorker.recognize(temp);
+    const clean = text.replace(/\s+/g, " ").trim();
+
+    if (clean.length > 2) {
+      const msg = `Text reads: ${clean}`;
+      $("hudMain").textContent = msg;
+      $("hudSub").textContent = "Saved to IndexedDB memory";
+      speakGuidance(msg, true);
+      saveLogToDB("OCR_TEXT", msg);
+    } else {
+      $("hudMain").textContent = "No readable text found.";
+      $("hudSub").textContent = "Hold camera steady closer to text";
+      speakGuidance("No readable text found. Hold closer and tap Read Text again.", true);
+    }
+  } catch (_) {
+    $("hudMain").textContent = "Could not read text.";
+  }
+}
+
+/* ============================================================================
+   6. UI CONTROLS, INDEXEDDB MODAL & EMERGENCY SOS
+   ============================================================================ */
+function setMode(mode) {
+  activeMode = mode;
+  document.querySelectorAll(".dock-btn").forEach(b => b.classList.remove("active"));
+  if (mode === "walk") {
+    $("modeWalk").classList.add("active");
+    $("hudModeLabel").textContent = "● LIVE SPATIAL GUIDANCE";
+    isScanning = true;
+    speakGuidance("Navigation mode active.", true);
+    scanFrameLoop();
+  } else if (mode === "social") {
+    $("modeSocial").classList.add("active");
+    $("hudModeLabel").textContent = "● SOCIAL & REACTION MODE";
+    isScanning = true;
+    speakGuidance("Reaction detection mode active.", true);
+    scanFrameLoop();
+  } else if (mode === "read") {
+    $("modeRead").classList.add("active");
+    $("hudModeLabel").textContent = "● SIGNBOARD & TEXT READER";
+    isScanning = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    updateLaneHighlights(new Set(), "");
+    runOcrScan();
+  }
+}
+
+$("modeWalk").onclick = () => setMode("walk");
+$("modeSocial").onclick = () => setMode("social");
+$("modeRead").onclick = () => setMode("read");
+
+$("btnSos").onclick = () => {
+  $("hud-card").classList.add("danger");
+  $("hudDirection").textContent = "SOS TRIGGERED";
+  $("hudMain").textContent = "Emergency SOS activated! Getting GPS location...";
+  speakGuidance("Emergency SOS activated. Retrieving your GPS coordinates.", true);
+  saveLogToDB("EMERGENCY_SOS", "User triggered Emergency SOS button");
+
+  if (navigator.geolocation) {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const { latitude, longitude } = pos.coords;
+        const link = `https://maps.google.com/?q=${latitude},${longitude}`;
+        saveLogToDB("SOS_LOCATION", `GPS Coordinates: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}`, { link });
+        $("hudSub").textContent = `GPS: ${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+        speakGuidance("Location recorded.", true);
+        if (prefs.emergencyPhone) {
+          window.location.href = `tel:${prefs.emergencyPhone.replace(/\s+/g, "")}`;
+        }
+      },
+      () => speakGuidance("Unable to fetch GPS location.", true),
+      { enableHighAccuracy: true }
+    );
+  }
+};
+
+// IndexedDB History Drawer
+$("btnHistory").onclick = async () => {
+  const logs = await getAllLogsFromDB();
+  const list = $("logList");
+  if (!logs.length) {
+    list.innerHTML = `<div style="text-align:center;color:var(--mut);padding:24px">No detections saved in IndexedDB yet.</div>`;
+  } else {
+    list.innerHTML = logs.map(item => `
+      <div class="log-item">
+        <div class="log-time">${item.timeStr} • ${item.category}</div>
+        <div>${item.message}</div>
+      </div>
+    `).join("");
+  }
+  $("historyModal").classList.add("open");
+};
+$("btnCloseHistory").onclick = () => $("historyModal").classList.remove("open");
+$("btnClearLogs").onclick = async () => {
+  await clearLogsInDB();
+  $("btnHistory").click();
+};
+
+// Settings Drawer
+$("btnSettings").onclick = () => {
+  $("setRate").value = prefs.rate;
+  $("setInterval").value = prefs.intervalSec;
+  $("setReactions").checked = prefs.detectReactions;
+  $("setEmergencyPhone").value = prefs.emergencyPhone;
+  $("settingsModal").classList.add("open");
+};
+$("btnCloseSettings").onclick = () => {
+  prefs.rate = parseFloat($("setRate").value);
+  prefs.intervalSec = parseFloat($("setInterval").value);
+  prefs.detectReactions = $("setReactions").checked;
+  prefs.emergencyPhone = $("setEmergencyPhone").value.trim();
+
+  savePrefToDB("rate", prefs.rate);
+  savePrefToDB("intervalSec", prefs.intervalSec);
+  savePrefToDB("detectReactions", prefs.detectReactions);
+  savePrefToDB("emergencyPhone", prefs.emergencyPhone);
+
+  $("settingsModal").classList.remove("open");
+  speakGuidance("Settings saved.", true);
+};
+
+/* ============================================================================
+   7. BOOTSTRAP APPLICATION ON USER TAP
+   ============================================================================ */
+$("btnStart").onclick = async () => {
+  $("start-screen").classList.add("hidden");
+
+  await initIndexedDB();
+  const savedPrefs = await loadPrefsFromDB();
+  prefs = { ...prefs, ...savedPrefs };
+
+  await checkAudioOutput();
+  speakGuidance("VisionMate activated. Starting camera and spatial guidance.", true);
+
+  try {
+    await initCamera();
+    await loadAIModels();
+    isScanning = true;
+    $("hudMain").textContent = "Scanning path in front of you...";
+    speakGuidance("AI vision ready. Walking guidance active.", true);
+    scanFrameLoop();
+  } catch (err) {
+    $("hud-card").classList.add("danger");
+    $("hudMain").textContent = "Camera blocked. Open via localhost or HTTPS and allow camera access.";
+    speakGuidance("Camera permission error. Please allow camera access in your browser.", true);
+  }
+};
+</script>
+</body>
+</html>
